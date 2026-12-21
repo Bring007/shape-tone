@@ -1,6 +1,6 @@
 /* Shape & Tone: service worker. It saves the app on the phone so it also works offline.
    After you upload a new version of the app, change the number in CACHE (v1 -> v2). */
-var CACHE = 'shape-tone-v1';
+var CACHE = 'shape-tone-v2';
 var FILES = ['./', 'index.html', 'manifest.json', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function (e) {

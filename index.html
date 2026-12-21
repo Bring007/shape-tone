@@ -466,12 +466,21 @@ var STEPS = [
     text: '<b>Add a darkest tone.</b> Now you have dark, middle and light. Keep the shapes big and simple.',
     tip: 'The old dark shapes become the middle tone.' },
   { title: 'More tones', tab: '4 to 8',
-    text: '<b>Use 4 to 8 tones</b> with finer edges. This helps if step 3 to the photo feels like too big a jump.',
+    text: '<b>Use 4 to 8 tones</b> with finer edges. Keep every edge a straight line.',
     tip: 'Add one tone at a time as you draw.' },
+  { title: 'Blend the edges', tab: 'Blend',
+    text: '<b>Blend the edges.</b> Soften where tones meet. Keep a few edges sharp, like the eyes and jaw.',
+    tip: 'Same tones as step 4.' },
+  { title: 'Add detail', tab: 'Detail',
+    text: '<b>Add small details</b> last: eyes, nose, mouth, hair. Keep your big shapes.',
+    tip: 'Slide right to move toward the photo.' },
   { title: 'Black and white photo', tab: 'B&W',
     text: '<b>This is the real photo in black and white.</b> Compare it with your drawing. Check your darkest darks and lightest lights.',
-    tip: 'Hold the Photo button to flip back to colour.' }
+    tip: 'Hold Compare to see the colour photo.' }
 ];
+
+var NSTEPS = STEPS.length, LAST = NSTEPS - 1;       // the last step is always the black and white photo
+function fill(n, v) { var a = [], i; for (i = 0; i < n; i++) a.push(v); return a; }
 
 var ICON = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".7" fill="currentColor"/>',
@@ -499,19 +508,21 @@ function paintIcons(root) {
 
 /* saved settings (small JSON) */
 var S = {
-  v: 1, step: 0, ratio: '3:4', crop: null,
+  v: 1, n: NSTEPS, step: 0, ratio: '3:4', crop: null,
   pts: 20, silPhoto: true, silBox: true,
   t2: { thr: null, simp: 55 },
   t3: { t1: null, t2: null, simp: 45 },
   t4: { k: 5, simp: 25, bal: 50 },
+  t5: { soft: 45, keep: 55 },
+  t6: { detail: 50 },
   bw: { white: false },
   guide: true, squint: 0, grid: 0, diag: false, flip: false, mirror: false, lock: false,
-  awake: true, cardOpen: true, seen: [0, 0, 0, 0, 0, 0], panelOpen: true, brush: 22, tol: 30, mode: 'move'
+  awake: true, cardOpen: true, seen: fill(NSTEPS, 0), panelOpen: true, brush: 22, tol: 30, mode: 'move'
 };
 /* runtime only */
 var R = {
   hasPhoto: false, src: null, mask: null, ms: 1, work: null, workVer: 0,
-  steps: [], dirty: [1, 1, 1, 1, 1, 1], stepVer: [0, 0, 0, 0, 0, 0],
+  steps: [], dirty: fill(NSTEPS, 1), stepVer: fill(NSTEPS, 0), cardAuto: false,
   view: { z: 1, x: 0, y: 0 }, undo: [], comparing: false, panel: 'step', sil: null, silKey: ''
 };
 
@@ -539,7 +550,7 @@ function drawCrop(g, img, sx, sy, sw, sh, dx, dy, dw, dh) {
   g.drawImage(img, l, t, r - l, b - t, dx + (l - sx) * kx, dy + (t - sy) * ky, (r - l) * kx, (b - t) * ky);
 }
 function grayCanvas(src) {
-  var c = mk(src.width, src.height), g = c.getContext('2d');
+  var c = mk(src.width, src.height), g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(src, 0, 0);
   var id = g.getImageData(0, 0, c.width, c.height), d = id.data, i, v;
   for (i = 0; i < d.length; i += 4) { v = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2] + 0.5) | 0; d[i] = d[i + 1] = d[i + 2] = v; }
@@ -626,7 +637,7 @@ function setPhoto(canvas, maskCanvas) {
   R.workDirty = true;
 }
 function resetSteps() {
-  var i; for (i = 0; i < 6; i++) { R.dirty[i] = 1; R.steps[i] = null; }
+  var i; for (i = 0; i < NSTEPS; i++) { R.dirty[i] = 1; R.steps[i] = null; }
   R.sil = null; R.silKey = ''; anaCache = {}; R.silKey = '';
 }
 
@@ -777,7 +788,7 @@ function getAna(L) {
   var norm = new Float32Array(n), k = 255 / (hi - lo);
   for (i = 0; i < n; i++) norm[i] = er[i] ? 255 : clamp((gray[i] - lo) * k, 0, 255);
   var hn = histOf(norm, n, use);
-  c = { ver: wk.ver, w: w, h: h, n: n, norm: norm, er: er, fgm: fgm, useMask: useMask, hist: hn, otsu: otsu(hn), fgAuto: null, fR: -1, field: null };
+  c = { ver: wk.ver, w: w, h: h, n: n, lo: lo, hi: hi, norm: norm, er: er, fgm: fgm, useMask: useMask, hist: hn, otsu: otsu(hn), fgAuto: null, fR: -1, field: null };
   anaCache[L] = c;
   return c;
 }
@@ -932,7 +943,7 @@ function simpParams(simp, L, fine) {
     minA: (fine ? lerp(3, 110, t) : lerp(10, 650, t * t)) * sc * sc
   };
 }
-function drawToneStep(i, cv, g) {
+function drawToneStep(i, cv, g, noGuide) {
   var sp = toneSpec(i), a = getAna(sp.L), P = simpParams(sp.simp, sp.L, i === 4);
   var F = fieldFor(a, P.blur), sx = cv.width / a.w, sy = cv.height / a.h, k, j, m, loops, L;
   g.fillStyle = sp.col[0]; g.fillRect(0, 0, cv.width, cv.height);
@@ -948,6 +959,107 @@ function drawToneStep(i, cv, g) {
     }
     g.fillStyle = sp.col[k + 1]; g.fill('evenodd');
   }
+  if (S.guide && !noGuide) drawGuide(g, cv.width, cv.height);
+}
+
+/* ---- steps 5 + 6: blend the edges, then add detail.  Worked out at working size (about 1000 px). ---- */
+/* value at percentile p (0..1) of a float array; optional mask (1 = use) */
+function pctOf(a, n, mask, p) {
+  var mx = 1e-6, i, k, bins = new Float32Array(1024), tot = 0, acc = 0, t;
+  for (i = 0; i < n; i++) if ((!mask || mask[i]) && a[i] > mx) mx = a[i];
+  k = 1023 / mx;
+  for (i = 0; i < n; i++) if (!mask || mask[i]) { bins[(a[i] * k) | 0]++; tot++; }
+  t = tot * p;
+  for (i = 0; i < 1024; i++) { acc += bins[i]; if (acc >= t) return (i + 1) / k; }
+  return mx;
+}
+/* the photo at working size on the same tone scale as the tone steps, plus where its edges are strong */
+function getFull() {
+  var wk = R.work;
+  if (wk.full) return wk.full;
+  var W = wk.W, H = wk.H, n = W * H, a = getAna(480), ML = Math.max(W, H), i, x, y, o, v, gx, gy, ne = 0;
+  var de = grayOf('erased').getContext('2d').getImageData(0, 0, W, H).data;
+  var dm = wk.mask.getContext('2d').getImageData(0, 0, W, H).data;
+  var P = new Float32Array(n), Pt = new Float32Array(n), fg = new Uint8Array(n), kk = 255 / (a.hi - a.lo);
+  for (i = 0; i < n; i++) {
+    if (dm[i * 4 + 3] > 127) { v = 255; ne++; }
+    else { v = (de[i * 4] - a.lo) * kk; v = v < 0 ? 0 : (v > 255 ? 255 : v); fg[i] = 1; }
+    P[i] = v; Pt[i] = 34 + v * (206 / 255);
+  }
+  var use = ne > n * 0.97 ? null : fg;                                     // null: nothing (or everything) erased
+  var Ps = blurF(P, W, H, 1), G = new Float32Array(n);                     // strength of the photo's edges (Sobel)
+  for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+    o = y * W + x;
+    gx = (Ps[o - W + 1] + 2 * Ps[o + 1] + Ps[o + W + 1]) - (Ps[o - W - 1] + 2 * Ps[o - 1] + Ps[o + W - 1]);
+    gy = (Ps[o + W - 1] + 2 * Ps[o + W] + Ps[o + W + 1]) - (Ps[o - W - 1] + 2 * Ps[o - W] + Ps[o - W + 1]);
+    G[o] = Math.sqrt(gx * gx + gy * gy);
+  }
+  var g95 = Math.max(6, pctOf(G, n, use, 0.95));
+  for (i = 0; i < n; i++) G[i] = Math.min(2, G[i] / g95);
+  var E = blurF(G, W, H, Math.round(ML * 0.01)), e90 = Math.max(1e-4, pctOf(E, n, use, 0.9));
+  for (i = 0; i < n; i++) { v = E[i] / e90; v = v > 1 ? 1 : v; E[i] = v * v * (3 - 2 * v); }
+  var m = null;
+  if (use) { m = new Float32Array(n); for (i = 0; i < n; i++) m[i] = fg[i]; }
+  wk.full = { Pt: Pt, E: E, m: m, low: blurF(Pt, W, H, Math.round(ML * 0.016)), lv: null, den: null };
+  return wk.full;
+}
+/* the photo at 4 amounts of blur (16, 8, 4, 2 px) + the sharp photo: the Detail slider "pulls focus" through them */
+function getLevels() {
+  var wk = R.work, F = getFull();
+  if (F.lv) return F.lv;
+  var W = wk.W, H = wk.H, ML = Math.max(W, H);
+  F.lv = [F.low, blurF(F.Pt, W, H, Math.round(ML * 0.008)), blurF(F.Pt, W, H, Math.round(ML * 0.004)), blurF(F.Pt, W, H, Math.round(ML * 0.002)), F.Pt];
+  return F.lv;
+}
+/* step 5: the flat tones of step 4, blended. Inside the figure the edges go soft, except where the photo itself has a strong
+   edge. The figure's own outline stays clean, because the erased background does not bleed in. */
+function softBase() {
+  var wk = R.work, F = getFull(), W = wk.W, H = wk.H, n = W * H, i;
+  var k4 = [S.t4.k, S.t4.simp, S.t4.bal].join(','), key = k4 + '|' + S.t5.soft + '|' + S.t5.keep;
+  if (wk.sb && wk.sb.key === key) return wk.sb.B;
+  if (!wk.t4 || wk.t4.key !== k4) {
+    var cv = mk(W, H), g = g2(cv); drawToneStep(4, cv, g, true);
+    var d = g.getImageData(0, 0, W, H).data, T0 = new Float32Array(n);
+    for (i = 0; i < n; i++) T0[i] = d[i * 4];
+    wk.t4 = { key: k4, T: T0 };
+  }
+  var T = wk.t4.T, r = Math.round(S.t5.soft / 100 * 0.028 * Math.max(W, H)), Tb = T, m = F.m;
+  if (r >= 1) {
+    if (m) {                                                       // blur only the figure (normalised blur)
+      var Tm = new Float32Array(n), num, den;
+      for (i = 0; i < n; i++) Tm[i] = T[i] * m[i];
+      num = blurF(Tm, W, H, r);
+      if (!F.den || F.den.r !== r) F.den = { r: r, a: blurF(m, W, H, r) };
+      den = F.den.a; Tb = new Float32Array(n);
+      for (i = 0; i < n; i++) Tb[i] = m[i] ? num[i] / Math.max(den[i], 1e-6) : T[i];
+    } else Tb = blurF(T, W, H, r);
+  }
+  var kp = S.t5.keep / 100, E = F.E, B = new Float32Array(n);
+  for (i = 0; i < n; i++) B[i] = Tb[i] + (T[i] - Tb[i]) * kp * E[i];
+  wk.sb = { key: key, B: B };
+  return B;
+}
+/* step 6: slide from the blended tones (0) to the photo (100). The photo comes into focus first (soft details, then sharp ones),
+   and over the last quarter the smooth tones of the photo replace the blended tones. */
+function drawSoft(i, cv, g) {
+  var wk = R.work, W = wk.W, H = wk.H, n = W * H, B = softBase(), out = B, j, x, Lint, a, f, u;
+  if (i === 6) {
+    var lv = getLevels(), low = lv[0], Pt = lv[4], t = S.t6.detail / 100, wP = t <= 0.75 ? 0 : (t - 0.75) / 0.25;
+    u = Math.min(4, t / 0.75 * 4); a = Math.min(3, Math.floor(u)); f = u - a; wP = wP * wP * (3 - 2 * wP);
+    var LA = lv[a], LB = lv[a + 1];
+    out = new Float32Array(n);
+    for (j = 0; j < n; j++) {
+      Lint = LA[j] + (LB[j] - LA[j]) * f - low[j];
+      Lint = Lint < -60 ? -60 : (Lint > 60 ? 60 : Lint);
+      x = B[j] + Lint; x = x < 34 ? 34 : (x > 240 ? 240 : x);
+      out[j] = x + (Pt[j] - x) * wP;
+    }
+  }
+  var c = mk(W, H), gc = c.getContext('2d'), id = gc.createImageData(W, H), px = id.data, v;
+  for (j = 0; j < n; j++) { v = out[j]; v = v < 0 ? 0 : (v > 255 ? 255 : (v + 0.5) | 0); px[j * 4] = px[j * 4 + 1] = px[j * 4 + 2] = v; px[j * 4 + 3] = 255; }
+  gc.putImageData(id, 0, 0);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(c, 0, 0, cv.width, cv.height);
   if (S.guide) drawGuide(g, cv.width, cv.height);
 }
 
@@ -959,12 +1071,13 @@ function stepCanvas(i) {
   var wk = R.work, OW = Math.round(wk.W * OUT), OH = Math.round(wk.H * OUT), cv = mk(OW, OH), g = g2(cv);
   if (i === 0) g.drawImage(wk.erased, 0, 0, OW, OH);
   else if (i === 1) drawSilStep(g, OW, OH);
-  else if (i === 5) g.drawImage(grayOf(S.bw.white ? 'erased' : 'photo'), 0, 0, OW, OH);
+  else if (i === LAST) g.drawImage(grayOf(S.bw.white ? 'erased' : 'photo'), 0, 0, OW, OH);
+  else if (i === 5 || i === 6) drawSoft(i, cv, g);
   else drawToneStep(i, cv, g);
   cv._v = ++uid; R.steps[i] = cv; R.dirty[i] = 0;
   return cv;
 }
-function dirtyAll(from) { for (var i = from || 1; i < 6; i++) R.dirty[i] = 1; }
+function dirtyAll(from) { for (var i = from || 1; i < NSTEPS; i++) R.dirty[i] = 1; }
 
 /* ============================================================
    STAGE: drawing, zoom / pan, crop, erase gestures
@@ -1242,7 +1355,7 @@ function refresh() {
 function buildTabs() {
   var nav = $('steps'), i;
   nav.innerHTML = '';
-  for (i = 0; i < 6; i++) (function (i) {
+  for (i = 0; i < NSTEPS; i++) (function (i) {
     var b = el('button', 'tab', '<span class="n">' + i + '</span><span>' + STEPS[i].tab + '</span>');
     b.type = 'button'; b.setAttribute('aria-label', 'Step ' + i + ': ' + STEPS[i].title);
     b.addEventListener('click', function () { if (i !== S.step) setStep(i); });
@@ -1253,7 +1366,7 @@ function updateChrome() {
   var i = S.step, tabs = $('steps').children, k, t = ['tCompare', 'tSquint', 'tFlip', 'tMirror', 'tGrid', 'tLock'], off = (i === 0 || !R.hasPhoto);
   $('stepNo').textContent = i; $('stepName').textContent = STEPS[i].title;
   $('cardText').innerHTML = STEPS[i].text + ' <small>' + STEPS[i].tip + '</small>';
-  $('cardNext').style.display = i < 5 ? '' : 'none';
+  $('cardNext').style.display = i < LAST ? '' : 'none';
   $('card').classList.toggle('hide', !S.cardOpen);
   $('panel').classList.toggle('hide', !S.panelOpen);
   $('btnInfo').classList.toggle('on', S.cardOpen);
@@ -1270,9 +1383,17 @@ function updateChrome() {
   $('badge').classList.toggle('show', S.lock && !off);
   $('empty').classList.toggle('show', !R.hasPhoto);
 }
-$('cardNext').addEventListener('click', function () { setStep(Math.min(5, S.step + 1)); });
-$('cardHide').addEventListener('click', function () { S.cardOpen = false; updateChrome(); layoutStage(); saveSoon(); });
-$('btnInfo').addEventListener('click', function () { S.cardOpen = !S.cardOpen; updateChrome(); layoutStage(); saveSoon(); });
+$('cardNext').addEventListener('click', function () { setStep(Math.min(LAST, S.step + 1)); });
+$('cardHide').addEventListener('click', function () { R.cardAuto = false; S.cardOpen = false; updateChrome(); layoutStage(); saveSoon(); });
+$('btnInfo').addEventListener('click', function () { R.cardAuto = false; S.cardOpen = !S.cardOpen; updateChrome(); layoutStage(); saveSoon(); });
+/* the tip card opens by itself the first time you visit a step. It tucks away on your first move (a slider, or a touch on the picture)
+   so the picture gets the room back. The (i) button brings it back. */
+function autoHideCard() {
+  if (!R.cardAuto || !S.cardOpen) return;
+  R.cardAuto = false; S.cardOpen = false; updateChrome(); layoutStage(); saveSoon();
+}
+$('panel').addEventListener('input', function (e) { if (e.target && e.target.type === 'range') autoHideCard(); });
+$('stage').addEventListener('pointerup', function () { setTimeout(function () { if (!plist().length) autoHideCard(); }, 90); });
 $('btnAdjust').addEventListener('click', function () { S.panelOpen = !S.panelOpen; updateChrome(); layoutStage(); saveSoon(); });
 
 function setStep(i) {
@@ -1281,7 +1402,7 @@ function setStep(i) {
   var changed = (i !== S.step) || !R.shownOnce;
   if (i !== S.step) $('toast').classList.remove('show');
   S.step = i; R.panel = 'step'; R.comparing = false;
-  if (changed) { if (!S.seen[i]) { S.seen[i] = 1; S.cardOpen = true; } else if (R.shownOnce) S.cardOpen = false; }
+  if (changed) { if (!S.seen[i]) { S.seen[i] = 1; S.cardOpen = true; R.cardAuto = true; } else if (R.shownOnce) { S.cardOpen = false; R.cardAuto = false; } }
   R.shownOnce = true;
   updateChrome(); buildPanel(); layoutStage();
   if (i === 0 || !R.hasPhoto) { requestDraw(); saveSoon(); return; }
@@ -1306,7 +1427,9 @@ function buildPanel() {
   if (i === 2) return panel2(P);
   if (i === 3) return panel3(P);
   if (i === 4) return panel4(P);
-  panel5(P);
+  if (i === 5) return panelBlend(P);
+  if (i === 6) return panelDetail(P);
+  panelBW(P);
 }
 function panel0(P) {
   var r1 = el('div', 'row'), r2, r3 = el('div', 'row');
@@ -1334,15 +1457,19 @@ function panel0(P) {
   }
 }
 function panel1(P) {
-  P.appendChild(slider('Points', 10, 40, S.pts, null, function (v) { S.pts = v; mark(1, 2, 3, 4); refresh(true); }, function (v) { S.pts = v; mark(1, 2, 3, 4); refresh(false); }));
+  P.appendChild(slider('Points', 10, 40, S.pts, null, function (v) { S.pts = v; mark(1, 2, 3, 4, 5, 6); refresh(true); }, function (v) { S.pts = v; mark(1, 2, 3, 4, 5, 6); refresh(false); }));
   var r = el('div', 'row');
   r.appendChild(toggleChip('Faint photo', S.silPhoto, function (on) { S.silPhoto = on; mark(1); refresh(false); }));
   r.appendChild(toggleChip('Height / width box', S.silBox, function (on) { S.silBox = on; mark(1); refresh(false); }));
   P.appendChild(r);
-  if (R.sil && R.sil.auto) P.appendChild(el('div', 'note', 'Tip: erase the background in step 0 to get a better outline.'));
+  if (R.sil && R.sil.auto) {                                     // the outline below is only a guess until the background is erased
+    var r2 = el('div', 'row');
+    r2.appendChild(btn('Erase the background first', 'wide', function () { S.mode = 'magic'; setStep(0); }));
+    P.appendChild(r2);
+  }
 }
 function guideChip(P, steps) {
-  return toggleChip('Silhouette guide', S.guide, function (on) { S.guide = on; mark(2, 3, 4); refresh(false); });
+  return toggleChip('Silhouette guide', S.guide, function (on) { S.guide = on; mark(2, 3, 4, 5, 6); refresh(false); });
 }
 function panel2(P) {
   var thr = slider('Light / dark', 5, 95, S.t2.thr, null, function (v) { S.t2.thr = v; mark(2); refresh(true); }, function (v) { S.t2.thr = v; mark(2); refresh(false); });
@@ -1370,17 +1497,31 @@ function panel3(P) {
   P.appendChild(r);
 }
 function panel4(P) {
-  P.appendChild(slider('Tones', 4, 8, S.t4.k, null, function (v) { S.t4.k = v; mark(4); refresh(true); }, function (v) { S.t4.k = v; mark(4); refresh(false); }));
-  P.appendChild(slider('Simplify', 0, 100, S.t4.simp, null, function (v) { S.t4.simp = v; mark(4); refresh(true); }, function (v) { S.t4.simp = v; mark(4); refresh(false); }));
-  P.appendChild(slider('Balance', 0, 100, S.t4.bal, null, function (v) { S.t4.bal = v; mark(4); refresh(true); }, function (v) { S.t4.bal = v; mark(4); refresh(false); }));
+  P.appendChild(slider('Tones', 4, 8, S.t4.k, null, function (v) { S.t4.k = v; mark(4, 5, 6); refresh(true); }, function (v) { S.t4.k = v; mark(4, 5, 6); refresh(false); }));
+  P.appendChild(slider('Simplify', 0, 100, S.t4.simp, null, function (v) { S.t4.simp = v; mark(4, 5, 6); refresh(true); }, function (v) { S.t4.simp = v; mark(4, 5, 6); refresh(false); }));
+  P.appendChild(slider('Balance', 0, 100, S.t4.bal, null, function (v) { S.t4.bal = v; mark(4, 5, 6); refresh(true); }, function (v) { S.t4.bal = v; mark(4, 5, 6); refresh(false); }));
   var r = el('div', 'row'); r.appendChild(guideChip(P)); P.appendChild(r);
 }
-function panel5(P) {
+function panelBlend(P) {
+  P.appendChild(slider('Softness', 0, 100, S.t5.soft, null, function (v) { S.t5.soft = v; mark(5, 6); refresh(true); }, function (v) { S.t5.soft = v; mark(5, 6); refresh(false); }));
+  P.appendChild(slider('Hard edges', 0, 100, S.t5.keep, null, function (v) { S.t5.keep = v; mark(5, 6); refresh(true); }, function (v) { S.t5.keep = v; mark(5, 6); refresh(false); }));
+  var r = el('div', 'row'); r.appendChild(guideChip(P));
+  r.appendChild(btn('Reset', '', function () { S.t5.soft = 45; S.t5.keep = 55; buildPanel(); mark(5, 6); refresh(false); }));
+  P.appendChild(r);
+}
+function panelDetail(P) {
+  P.appendChild(slider('Detail', 0, 100, S.t6.detail, null, function (v) { S.t6.detail = v; mark(6); refresh(true); }, function (v) { S.t6.detail = v; mark(6); refresh(false); }));
+  var r = el('div', 'row'); r.appendChild(guideChip(P));
+  r.appendChild(btn('Reset', '', function () { S.t6.detail = 50; buildPanel(); mark(6); refresh(false); }));
+  P.appendChild(r);
+  P.appendChild(el('div', 'note', 'Left: soft shapes. Right: the photo.'));
+}
+function panelBW(P) {
   var r = el('div', 'row');
   r.appendChild(el('div', 'lb', 'Background'));
-  r.appendChild(seg([{ v: 'orig', t: 'Original' }, { v: 'white', t: 'White' }], S.bw.white ? 'white' : 'orig', function (v) { S.bw.white = v === 'white'; mark(5); refresh(false); }));
+  r.appendChild(seg([{ v: 'orig', t: 'Original' }, { v: 'white', t: 'White' }], S.bw.white ? 'white' : 'orig', function (v) { S.bw.white = v === 'white'; mark(LAST); refresh(false); }));
   P.appendChild(r);
-  P.appendChild(el('div', 'note', 'Hold the Photo button below to see the colour photo.'));
+  P.appendChild(el('div', 'note', 'Hold Compare below to see the colour photo.'));
 }
 function panelSquint(P) {
   P.appendChild(slider('Squint', 0, 100, S.squint, null, function (v) { S.squint = v; updateChrome(); requestDraw(); }, function (v) { S.squint = v; saveSoon(); }));
@@ -1465,12 +1606,12 @@ function openMenu() {
 $('btnMenu').addEventListener('click', openMenu);
 
 /* ---------- save / share ---------- */
-var FILES = ['0-photo', '1-silhouette', '2-light-dark', '3-three-tones', '4-more-tones', '5-photo-bw'];
+var FILES = ['0-photo', '1-silhouette', '2-light-dark', '3-three-tones', '4-more-tones', '5-blend', '6-detail', '7-photo-bw'];
 function canvasBlob(cv, type, q) {
   return new Promise(function (res, rej) { cv.toBlob(function (b) { b ? res(b) : rej(new Error('blob')); }, type, q); });
 }
 function stepFile(i) {
-  var cv = stepCanvas(i), photo = (i === 0 || i === 5), type = photo ? 'image/jpeg' : 'image/png';
+  var cv = stepCanvas(i), photo = (i === 0 || i >= 5), type = photo ? 'image/jpeg' : 'image/png';
   return canvasBlob(cv, type, 0.92).then(function (b) {
     var name = FILES[i] + (photo ? '.jpg' : '.png');
     try { return new File([b], name, { type: type }); } catch (e) { b.name = name; return b; }
@@ -1500,7 +1641,7 @@ function openSave() {
     var im = el('img', 'preview'); b.appendChild(im);
     var st = el('div', 'stack');
     var b1 = btn(svg('share') + 'Preparing\u2026', 'pri dis', function () { if (one) shareFiles([one]); });
-    var b2 = btn(svg('share') + 'Share all 6 steps', 'dis', function () { if (all) shareFiles(all); });
+    var b2 = btn(svg('share') + 'Share all ' + NSTEPS + ' steps', 'dis', function () { if (all) shareFiles(all); });
     st.appendChild(b1); st.appendChild(b2); st.appendChild(btn('Close', 'c', closeSheet));
     b.appendChild(st);
     stepFile(cur).then(function (f) {
@@ -1510,7 +1651,7 @@ function openSave() {
       b2.lastChild.textContent = 'Preparing all steps\u2026';
       (function next() {
         if (gen !== sheetGen) return;
-        if (i > 5) { all = files; b2.lastChild.textContent = 'Share all 6 steps'; b2.classList.remove('dis'); return; }
+        if (i >= NSTEPS) { all = files; b2.lastChild.textContent = 'Share all ' + NSTEPS + ' steps'; b2.classList.remove('dis'); return; }
         stepFile(i).then(function (ff) { files.push(ff); i++; setTimeout(next, 30); }).catch(function () { b2.lastChild.textContent = 'Could not prepare all steps'; });
       })();
     }).catch(function () { toast('Could not make the picture.', 3000); closeSheet(); });
@@ -1562,7 +1703,13 @@ function loadProject() {
   var timeout = new Promise(function (res) { setTimeout(function () { res([null, null, null]); }, 5000); });
   return Promise.race([Promise.all([DB.get('settings'), DB.get('photo'), DB.get('mask')]), timeout]).then(function (r) {
     var st = r[0], ph = r[1], mdata = r[2];
-    if (st && st.v === 1) merge(S, st);
+    if (st && st.v === 1) {
+      if (!st.n) {                                               // saved by the 6-step version: the photo step moved to the end
+        if (st.step === 5) st.step = LAST;
+        if (Array.isArray(st.seen)) st.seen = st.seen.slice(0, 5).concat([0, 0, st.seen[5] ? 1 : 0]);
+      }
+      merge(S, st);
+    }
     if (!ph) { S.step = 0; return; }
     return loadImg(ph).then(function (im) {
       var c = mk(im.width, im.height); c.getContext('2d').drawImage(im, 0, 0);
